@@ -6,6 +6,7 @@ import { Kpis } from '@/components/Kpis';
 import { Placements, WeeklyChart } from '@/components/Charts';
 import { AdsGrid, PAGE_SIZE, type FilterState } from '@/components/AdsGrid';
 import { CollectingPoller } from '@/components/CollectingPoller';
+import { OrganicTab } from '@/components/OrganicTab';
 import Link from 'next/link';
 import { workerConfigured } from '@/lib/worker';
 import { computeKpis, filterAndSortAds, placementShares, weeklyActiveByPlatform } from '@/lib/metrics';
@@ -92,7 +93,7 @@ export default async function AppPage({ params, searchParams }: { params: Params
     return (
       <>
         <TopBar query={app.name} />
-        <main className="page">{header}{tab === 'organic' ? <Organic /> : body}</main>
+        <main className="page">{header}{tab === 'organic' ? <OrganicTab storeId={storeId} /> : body}</main>
       </>
     );
   }
@@ -115,7 +116,7 @@ export default async function AppPage({ params, searchParams }: { params: Params
       <main className="page">
         {header}
         {tab === 'organic' ? (
-          <Organic />
+          <OrganicTab storeId={storeId} />
         ) : (
           <>
             {collecting && (
@@ -134,14 +135,5 @@ export default async function AppPage({ params, searchParams }: { params: Params
         )}
       </main>
     </>
-  );
-}
-
-function Organic() {
-  return (
-    <div className="card state">
-      <h2>Organic TikTok &amp; Instagram posts — coming soon</h2>
-      <p>We are adding organic post tracking next.</p>
-    </div>
   );
 }
