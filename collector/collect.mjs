@@ -61,7 +61,8 @@ async function collectPage(context, pageId, { searchId } = {}) {
   }
   await recordRun(sql, { ...r, pageId, mode, newAds, searchId, log: [...r.log, { stopped }] });
   console.log(JSON.stringify({ pageId, mode, status: r.status, stopReason: r.stopReason, total: r.totalReported,
-    collected: r.collected, newAds, stopped, requests: r.requests, seconds: r.seconds }));
+    collected: r.collected, newAds, stopped, requests: r.requests, seconds: r.seconds, method: r.method }));
+  if (r.log.some((l) => l.step !== 'goto')) console.log('diagnostics:', JSON.stringify(r.log));
   return r;
 }
 

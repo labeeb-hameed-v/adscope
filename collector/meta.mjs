@@ -95,6 +95,9 @@ export async function collect(context, url, { maxRequests = 200, onBatch } = {})
       if (!template) { stopReason = 'no_pagination_request'; }
       else {
         const body = template.postData();
+        // Send the same request headers the page itself sent (e.g. its x-fb-lsd / x-asbd-id).
+        const sent = template.headers();
+        const headers = Object.fromEntries(Object.entries(sent).filter(([k]) => k === 'content-type' || k.startsWith('x-')));
         let cursor = pageInfo.end_cursor;
         // The scroll above already asked for the next page; wait for it so the cursor is current.
         const firstPag = await template.response().catch(() => null);
@@ -106,30 +109,50 @@ export async function collect(context, url, { maxRequests = 200, onBatch } = {})
           } catch { /* fall through to replay from the embedded cursor */ }
         }
         while (pageInfo?.has_next_page && requests < maxRequests) {
-          const r = await page.evaluate(async ({ body, cursor }) => {
+          const r = await page.evaluate(async ({ body, cursor, headers }) => {
             const params = new URLSearchParams(body);
             const v = JSON.parse(params.get('variables'));
             v.cursor = cursor;
             params.set('variables', JSON.stringify(v));
             const res = await fetch('/api/graphql/', {
               method: 'POST', credentials: 'include',
-              headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: params.toString(),
+              headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers }, body: params.toString(),
             });
             return { http: res.status, text: await res.text() };
-          }, { body, cursor });
+          }, { body, cursor, headers });
           requests++;
           let x;
           try { x = extract(JSON.parse(r.text.split('\n')[0])); } catch { x = null; }
           if (!x || r.http !== 200 || !x.pageInfo) {
-            log.push({ step: 'replay_failed', http: r.http, head: r.text.slice(0, 200) });
-            stopReason = 'replay_failed';
-            method = 'replay_then_stopped';
+            log.push({ step: 'replay_failed', http: r.http, head: r.text.slice(0, 300) });
+            method = 'scroll_fallback';
             break;
           }
           await add(x.ads);
           pageInfo = x.pageInfo; cursor = pageInfo.end_cursor;
           await page.waitForTimeout(150 + Math.random() * 200); // short polite pause
         }
+      }
+    }
+    if (status === 'ok' && method === 'scroll_fallback') {
+      // Replay was refused: page through the normal way, by scrolling, with retries.
+      const isPagRes = (r) => (r.request().postData() ?? '').includes('AdLibrarySearchPaginationQuery');
+      page.on('response', async (res) => {
+        if (!isPagRes(res)) return;
+        try { const x = extract(JSON.parse((await res.text()).split('\n')[0])); await add(x.ads); pageInfo = x.pageInfo ?? pageInfo; } catch {}
+      });
+      while (pageInfo?.has_next_page && requests < maxRequests) {
+        let got = false;
+        for (let attempt = 1; attempt <= 3 && !got; attempt++) {
+          const wait = page.waitForResponse(isPagRes, { timeout: 5000 * attempt }).then(() => true, () => false);
+          await page.evaluate(() => window.scrollBy(0, -800));
+          await page.waitForTimeout(100);
+          await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+          got = await wait;
+        }
+        if (!got) { stopReason = 'scroll_no_response'; break; }
+        requests++;
+        await page.waitForTimeout(600); // let the handler parse before checking has_next_page
       }
     }
     if (status === 'ok' && !stopReason) stopReason = pageInfo?.has_next_page ? 'max_requests' : 'all_collected';
