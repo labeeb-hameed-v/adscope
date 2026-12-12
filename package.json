@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "collect": "node collector/collect.mjs"
+    "collect": "node collector/collect.mjs",
+    "worker:local": "node --env-file=.env.local worker/server.mjs"
   },
   "keywords": [],
   "author": "",

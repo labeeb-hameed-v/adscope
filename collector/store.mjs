@@ -130,5 +130,5 @@ export async function upsertApp(sql, row) {
 export async function setSearch(sql, searchIds, status, storeId = null) {
   const ids = [searchIds].flat().filter((id) => id != null);
   if (!ids.length) return;
-  await sql`update searches set status = ${status}, store_id = coalesce(${storeId}, store_id) where id = any(${sql.array(ids, 20)})`;
+  await sql`update searches set status = ${status}, store_id = coalesce(${storeId}, store_id) where id in ${sql(ids.map(Number))}`;
 }
