@@ -34,57 +34,59 @@ export function isWinner(ad: Ad, now: Date): boolean {
   return d !== null && d >= WINNER_MIN_DAYS && (ad.collationCount ?? 0) >= WINNER_MIN_COPIES;
 }
 
-export type PlatformGroup = 'meta' | 'instagram';
+export const PLATFORMS = [
+  { key: 'FACEBOOK', label: 'Facebook', color: '#1F3FD1' },
+  { key: 'INSTAGRAM', label: 'Instagram', color: '#EC4899' },
+  { key: 'MESSENGER', label: 'Messenger', color: '#0EA5E9' },
+  { key: 'THREADS', label: 'Threads', color: '#18181B' },
+  { key: 'WHATSAPP', label: 'WhatsApp', color: '#15803D' },
+] as const;
 
-export function platformGroup(platforms: string[] | null): PlatformGroup {
-  return platforms?.some((p) => p.toUpperCase() === 'INSTAGRAM') ? 'instagram' : 'meta';
+export type PlatformKey = (typeof PLATFORMS)[number]['key'];
+
+/** Known platforms an ad runs on, in display order. Unknown ones (e.g. AUDIENCE_NETWORK) are ignored. */
+export function adPlatforms(platforms: string[] | null): (typeof PLATFORMS)[number][] {
+  const set = new Set((platforms ?? []).map((p) => p.toUpperCase()));
+  return PLATFORMS.filter((p) => set.has(p.key));
 }
 
-export interface WeekBucket {
-  weekStart: Date;
-  weekEnd: Date;
-  meta: number;
-  instagram: number;
+export interface WeeklyPlatformSeries {
+  weeks: { label: string; end: Date }[];
+  series: Record<PlatformKey, number[]>;
 }
 
-/** 12 trailing 7-day windows ending at `now`, oldest first. An ad counts if it ran at any time in the window. */
-export function weeklyBuckets(ads: Ad[], now: Date, weeks = 12): WeekBucket[] {
-  const buckets: WeekBucket[] = [];
-  for (let i = 0; i < weeks; i++) {
-    const weekEnd = new Date(now.getTime() - (weeks - 1 - i) * WEEK);
-    buckets.push({ weekStart: new Date(weekEnd.getTime() - WEEK), weekEnd, meta: 0, instagram: 0 });
-  }
+const weekLabel = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+/**
+ * Per-platform count of ads running in each of `weeks` trailing 7-day windows ending at `now`, oldest first.
+ * An ad counts if it ran at any time in the window; an ad on several platforms counts once in each series.
+ */
+export function weeklyActiveByPlatform(ads: Ad[], now: Date, weeks = 12): WeeklyPlatformSeries {
+  const ends = Array.from({ length: weeks }, (_, i) => new Date(now.getTime() - (weeks - 1 - i) * WEEK));
+  const series = Object.fromEntries(PLATFORMS.map((p) => [p.key, new Array<number>(weeks).fill(0)])) as Record<PlatformKey, number[]>;
   for (const ad of ads) {
     if (!ad.startDate) continue;
     const start = ad.startDate.getTime();
     // Active ads with no end date are still running; stopped ads with no end date count only at their start.
     const end = ad.endDate ? ad.endDate.getTime() : ad.isActive ? Infinity : start;
-    const group = platformGroup(ad.platforms);
-    for (const b of buckets) {
-      if (start <= b.weekEnd.getTime() && end >= b.weekStart.getTime()) b[group]++;
-    }
+    const plats = adPlatforms(ad.platforms);
+    ends.forEach((weekEnd, i) => {
+      if (start <= weekEnd.getTime() && end >= weekEnd.getTime() - WEEK) for (const p of plats) series[p.key][i]++;
+    });
   }
-  return buckets;
+  return { weeks: ends.map((end) => ({ label: weekLabel(end), end })), series };
 }
-
-export const PLACEMENTS = [
-  { key: 'INSTAGRAM', label: 'Instagram', color: 'instagram' },
-  { key: 'FACEBOOK', label: 'Facebook', color: 'meta' },
-  { key: 'MESSENGER', label: 'Messenger', color: 'meta' },
-  { key: 'THREADS', label: 'Threads', color: 'meta' },
-  { key: 'WHATSAPP', label: 'WhatsApp', color: 'meta' },
-] as const;
 
 export interface PlacementShare {
   key: string;
   label: string;
-  color: PlatformGroup;
+  color: string;
   /** Whole percent of the app's ads that include this platform; null when there are no ads. */
   pct: number | null;
 }
 
 export function placementShares(ads: Ad[]): PlacementShare[] {
-  return PLACEMENTS.map((p) => {
+  return PLATFORMS.map((p) => {
     const n = ads.filter((a) => a.platforms?.some((x) => x.toUpperCase() === p.key)).length;
     return { key: p.key, label: p.label, color: p.color, pct: ads.length ? Math.round((n / ads.length) * 100) : null };
   });

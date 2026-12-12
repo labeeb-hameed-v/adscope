@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { daysRunning, isWinner, platformGroup, type Ad } from '@/lib/metrics';
+import { daysRunning, isWinner, adPlatforms, type Ad } from '@/lib/metrics';
 
 const dateFmt = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 
@@ -32,9 +32,11 @@ function PlayIcon() {
   );
 }
 
+const metaUrl = (ad: Ad) => `https://www.facebook.com/ads/library/?id=${ad.adArchiveId}`;
+
 function AdCard({ ad, now }: { ad: Ad; now: Date }) {
   const days = daysRunning(ad, now);
-  const group = platformGroup(ad.platforms);
+  const plats = adPlatforms(ad.platforms);
   const text = ad.body || ad.title || '';
   return (
     <article className="card ad">
@@ -43,12 +45,14 @@ function AdCard({ ad, now }: { ad: Ad; now: Date }) {
           // eslint-disable-next-line @next/next/no-img-element
           <img src={ad.thumbnailUrl} alt="" loading="lazy" referrerPolicy="no-referrer" />
         )}
-        {ad.videoUrl && (
-          <a className="thumb-link" href={ad.videoUrl} target="_blank" rel="noopener noreferrer" aria-label="Open video in a new tab">
-            <span className="play"><PlayIcon /></span>
-          </a>
+        <a className="thumb-link" href={metaUrl(ad)} target="_blank" rel="noopener noreferrer" aria-label="View ad on Meta Ad Library">
+          {ad.videoUrl && <span className="play" aria-hidden="true"><PlayIcon /></span>}
+        </a>
+        {plats.length > 0 && (
+          <div className="plat-chips">
+            {plats.map((p) => <span key={p.key} className="plat-chip" style={{ color: p.color }}>{p.label}</span>)}
+          </div>
         )}
-        <span className={`badge plat ${group}`}>{group === 'instagram' ? 'Instagram' : 'Meta'}</span>
         {isWinner(ad, now) && <span className="badge winner">Winner</span>}
       </div>
       <div className="ad-body">
@@ -62,6 +66,7 @@ function AdCard({ ad, now }: { ad: Ad; now: Date }) {
           Since {ad.startDate ? dateFmt.format(ad.startDate) : '—'}
           {ad.ctaText ? ` · ${ad.ctaText}` : ''}
         </div>
+        <a className="ad-link" href={metaUrl(ad)} target="_blank" rel="noopener noreferrer">View on Meta ↗</a>
       </div>
     </article>
   );

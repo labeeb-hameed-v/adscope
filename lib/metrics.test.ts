@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  computeKpis, daysRunning, filterAndSortAds, isWinner, placementShares, platformGroup, weeklyBuckets, type Ad,
+  computeKpis, daysRunning, filterAndSortAds, isWinner, placementShares, adPlatforms, weeklyActiveByPlatform, type Ad,
 } from './metrics';
 
 const NOW = new Date('2025-06-30T12:00:00Z');
@@ -37,38 +37,41 @@ describe('isWinner', () => {
   });
 });
 
-describe('platformGroup', () => {
-  it('prefers instagram when present', () => {
-    expect(platformGroup(['FACEBOOK', 'INSTAGRAM'])).toBe('instagram');
-    expect(platformGroup(['FACEBOOK', 'MESSENGER'])).toBe('meta');
-    expect(platformGroup(null)).toBe('meta');
+describe('adPlatforms', () => {
+  it('returns known platforms in display order and ignores others', () => {
+    expect(adPlatforms(['threads', 'AUDIENCE_NETWORK', 'INSTAGRAM', 'FACEBOOK']).map((p) => p.label)).toEqual(['Facebook', 'Instagram', 'Threads']);
+    expect(adPlatforms(null)).toEqual([]);
   });
 });
 
-describe('weeklyBuckets', () => {
-  it('returns 12 buckets ending at now', () => {
-    const b = weeklyBuckets([], NOW);
-    expect(b).toHaveLength(12);
-    expect(b[11].weekEnd.getTime()).toBe(NOW.getTime());
-    expect(b[0].weekStart.getTime()).toBe(NOW.getTime() - 12 * 7 * 86_400_000);
+describe('weeklyActiveByPlatform', () => {
+  it('returns 12 weeks ending at now with zeroed series', () => {
+    const r = weeklyActiveByPlatform([], NOW);
+    expect(r.weeks).toHaveLength(12);
+    expect(r.weeks[11].end.getTime()).toBe(NOW.getTime());
+    expect(r.series.FACEBOOK).toEqual(new Array(12).fill(0));
+    expect(Object.keys(r.series)).toEqual(['FACEBOOK', 'INSTAGRAM', 'MESSENGER', 'THREADS', 'WHATSAPP']);
   });
-  it('counts running ads per week and groups by platform', () => {
+  it('counts a multi-platform ad once in each platform and stopped ads only while running', () => {
     const ads = [
-      ad({ startDate: d('2025-06-25T00:00:00Z') }), // active, only last week
-      ad({ startDate: d('2025-01-01T00:00:00Z'), platforms: ['INSTAGRAM', 'FACEBOOK'] }), // active all along
-      ad({ isActive: false, startDate: d('2025-04-01T00:00:00Z'), endDate: d('2025-04-20T00:00:00Z') }), // stopped
+      ad({ startDate: d('2025-06-25T00:00:00Z'), platforms: ['FACEBOOK'] }), // last week only
+      ad({ startDate: d('2025-01-01T00:00:00Z'), platforms: ['FACEBOOK', 'INSTAGRAM', 'AUDIENCE_NETWORK'] }), // all along
+      ad({ isActive: false, startDate: d('2025-04-01T00:00:00Z'), endDate: d('2025-04-20T00:00:00Z'), platforms: ['MESSENGER'] }),
       ad({ startDate: null }),
     ];
-    const b = weeklyBuckets(ads, NOW);
-    expect(b[11]).toMatchObject({ meta: 1, instagram: 1 });
-    expect(b[10]).toMatchObject({ meta: 0, instagram: 1 });
-    // week 0 spans 2025-04-07..04-14: stopped ad running, plus the long-running instagram ad
-    expect(b[0]).toMatchObject({ meta: 1, instagram: 1 });
-    expect(b[5].meta).toBe(0); // 2025-05-19..05-26: stopped ad is over
+    const { series } = weeklyActiveByPlatform(ads, NOW);
+    expect(series.FACEBOOK[11]).toBe(2);
+    expect(series.FACEBOOK[10]).toBe(1);
+    expect(series.INSTAGRAM[11]).toBe(1);
+    expect(series.INSTAGRAM[0]).toBe(1);
+    // week 0 spans 2025-04-07..04-14: stopped messenger ad running; by week 5 (05-19..05-26) it is over
+    expect(series.MESSENGER[0]).toBe(1);
+    expect(series.MESSENGER[5]).toBe(0);
+    expect(series.THREADS.every((n) => n === 0)).toBe(true);
   });
   it('treats stopped ads without end date as a single point', () => {
-    const b = weeklyBuckets([ad({ isActive: false, startDate: d('2025-06-25T00:00:00Z'), endDate: null })], NOW);
-    expect(b.map((x) => x.meta)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    const { series } = weeklyActiveByPlatform([ad({ isActive: false, startDate: d('2025-06-25T00:00:00Z'), endDate: null })], NOW);
+    expect(series.FACEBOOK).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
   });
 });
 

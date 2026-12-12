@@ -110,21 +110,21 @@ input:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid 
 .placements-card { flex: 1 1 280px; padding: 20px; display: flex; flex-direction: column; justify-content: space-between; gap: 14px; }
 .card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .card-title { font-weight: 600; font-size: 15px; }
-.legend { font-size: 12px; color: var(--muted-2); }
-.bars { display: flex; align-items: flex-end; gap: 10px; height: 180px; margin-top: 20px; }
-.bar-col { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; height: 100%; gap: 2px; min-width: 0; }
-.bar { min-height: 0; border-radius: 3px 3px 0 0; }
-.bar.meta { background: var(--meta); }
-.bar.instagram { background: var(--instagram); }
-.bar-labels { display: flex; gap: 10px; margin-top: 8px; }
-.bar-labels span { flex: 1; text-align: center; font-size: 10px; color: var(--muted-2); white-space: nowrap; overflow: hidden; }
+.chart-svg { display: block; width: 100%; height: auto; max-height: 220px; margin-top: 16px; overflow: visible; }
+.chart-svg text { font-size: 10px; fill: var(--muted-2); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.legend-chip {
+  display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12px; font-weight: 600; padding: 4px 10px;
+  border-radius: 999px; background: #fff; border: 1px solid var(--chip); color: var(--chip); cursor: pointer;
+}
+.legend-chip::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--chip); }
+.legend-chip[aria-pressed='false'] { color: var(--muted-2); border-color: var(--border-strong); text-decoration: line-through; }
+.legend-chip[aria-pressed='false']::before { background: var(--border-strong); }
 .note { font-size: 11px; color: var(--muted-2); margin-top: 8px; }
 .place { display: flex; align-items: center; gap: 10px; font-size: 13px; }
 .place-name { width: 90px; color: #3f3f46; flex: none; }
 .place-track { flex: 1; height: 8px; background: #f4f4f5; border-radius: 4px; }
 .place-fill { height: 8px; border-radius: 4px; }
-.place-fill.meta { background: var(--meta); }
-.place-fill.instagram { background: var(--instagram); }
 .place-pct { width: 38px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
 
 /* Ads grid */
@@ -142,13 +142,14 @@ input:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid 
 .ad { overflow: hidden; display: flex; flex-direction: column; }
 .thumb { aspect-ratio: 4 / 5; background: #e4e4e7; position: relative; display: flex; align-items: center; justify-content: center; }
 .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.thumb-link { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 .play { position: absolute; width: 56px; height: 56px; border-radius: 50%; background: rgba(24, 24, 27, 0.55); display: flex; align-items: center; justify-content: center; }
+.thumb-link { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+.plat-chips { position: absolute; top: 10px; left: 10px; right: 84px; display: flex; flex-wrap: wrap; gap: 4px; pointer-events: none; }
+.plat-chip { font-size: 11px; font-weight: 600; padding: 4px 8px; border-radius: 999px; background: #fff; line-height: 1.2; }
 .badge { position: absolute; top: 10px; font-size: 11px; font-weight: 600; padding: 4px 8px; border-radius: 999px; }
-.badge.plat { left: 10px; background: #fff; }
-.badge.plat.meta { color: var(--meta); }
-.badge.plat.instagram { color: #be185d; }
 .badge.winner { right: 10px; background: var(--text); color: #fff; }
+.ad-link { color: var(--meta); text-decoration: none; font-size: 12px; }
+.ad-link:hover { text-decoration: underline; }
 .ad-body { padding: 14px; display: flex; flex-direction: column; gap: 8px; }
 .ad-stats { display: flex; gap: 12px; font-size: 13px; }
 .ad-stats .muted { color: var(--muted); }
@@ -185,5 +186,4 @@ input:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid 
   .hero-form { flex-direction: column; }
   .app-meta h1 { font-size: 26px; }
   .social { margin-left: 0; }
-  .bars, .bar-labels { gap: 4px; }
 }

@@ -7,7 +7,7 @@ import { Placements, WeeklyChart } from '@/components/Charts';
 import { AdsGrid, PAGE_SIZE, type FilterState } from '@/components/AdsGrid';
 import { CollectingPoller } from '@/components/CollectingPoller';
 import Link from 'next/link';
-import { computeKpis, filterAndSortAds, placementShares, weeklyBuckets } from '@/lib/metrics';
+import { computeKpis, filterAndSortAds, placementShares, weeklyActiveByPlatform } from '@/lib/metrics';
 import {
   collectIfNeeded, ensureApp, getAppAds, getAppPages, getApp, getLatestRun, getLatestSearch, getTotalReported,
 } from '@/lib/queries';
@@ -115,7 +115,7 @@ export default async function AppPage({ params, searchParams }: { params: Params
           <>
             <Kpis kpis={computeKpis(ads, now, totalReported)} />
             <div className="row">
-              <WeeklyChart buckets={weeklyBuckets(ads, now)} />
+              <WeeklyChart data={weeklyActiveByPlatform(ads, now)} />
               <Placements shares={placementShares(ads)} />
             </div>
             <AdsGrid storeId={storeId} ads={visible} total={ads.length} filters={filters} now={now} />
