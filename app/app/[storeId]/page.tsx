@@ -1,3 +1,4 @@
+import { ensureSchema } from '@/lib/migrate';
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import { TopBar } from '@/components/TopBar';
@@ -45,6 +46,7 @@ function failureMessage(run: { status: string; stopReason: string | null } | nul
 }
 
 export default async function AppPage({ params, searchParams }: { params: Params; searchParams: Search }) {
+  await ensureSchema();
   const { storeId } = await params;
   if (!/^\d+$/.test(storeId)) notFound();
   const sp = await searchParams;

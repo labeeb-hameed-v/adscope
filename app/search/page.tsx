@@ -1,3 +1,4 @@
+import { ensureSchema } from '@/lib/migrate';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { TopBar } from '@/components/TopBar';
@@ -21,6 +22,7 @@ async function openApp(storeId: string, query: string): Promise<string> {
 }
 
 export default async function SearchPage({ searchParams }: { searchParams: Promise<{ q?: string; notfound?: string; r?: string }> }) {
+  await ensureSchema();
   const { q = '', notfound, r } = await searchParams;
   const query = q.trim();
   if (!query) redirect('/');
