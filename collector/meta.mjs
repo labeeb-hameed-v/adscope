@@ -125,6 +125,8 @@ export async function collect(context, url, { maxRequests = 200, onBatch } = {})
           try { x = extract(JSON.parse(r.text.split('\n')[0])); } catch { x = null; }
           if (!x || r.http !== 200 || !x.pageInfo) {
             log.push({ step: 'replay_failed', http: r.http, head: r.text.slice(0, 300) });
+            // Meta is throttling us: stop, don't keep asking. The next run resumes.
+            if (/rate limit/i.test(r.text)) { stopReason = 'rate_limited'; break; }
             method = 'scroll_fallback';
             break;
           }
@@ -134,14 +136,20 @@ export async function collect(context, url, { maxRequests = 200, onBatch } = {})
         }
       }
     }
-    if (status === 'ok' && method === 'scroll_fallback') {
+    if (status === 'ok' && method === 'scroll_fallback' && !stopReason) {
       // Replay was refused: page through the normal way, by scrolling, with retries.
       const isPagRes = (r) => (r.request().postData() ?? '').includes('AdLibrarySearchPaginationQuery');
       page.on('response', async (res) => {
         if (!isPagRes(res)) return;
-        try { const x = extract(JSON.parse((await res.text()).split('\n')[0])); await add(x.ads); pageInfo = x.pageInfo ?? pageInfo; } catch {}
+        try {
+          const text = await res.text();
+          if (/rate limit/i.test(text)) { rateLimited = true; return; }
+          const x = extract(JSON.parse(text.split('\n')[0])); await add(x.ads); pageInfo = x.pageInfo ?? pageInfo;
+        } catch {}
       });
+      let rateLimited = false;
       while (pageInfo?.has_next_page && requests < maxRequests) {
+        if (rateLimited) { stopReason = 'rate_limited'; break; }
         let got = false;
         for (let attempt = 1; attempt <= 3 && !got; attempt++) {
           const wait = page.waitForResponse(isPagRes, { timeout: 5000 * attempt }).then(() => true, () => false);
