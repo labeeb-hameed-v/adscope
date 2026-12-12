@@ -26,10 +26,18 @@ function findAll(o, key, acc = []) {
 const ads = new Map();
 let total = null;
 let graphqlResponses = 0;
+let hasNextPage = null;
+const gqlLog = []; // per GraphQL response: query name, http status, ads, errors
+const rounds = []; // per scroll round
 const absorb = (json) => {
-  for (const a of findAll(json, 'ad_archive_id')) if (a.snapshot) ads.set(a.ad_archive_id, a);
-  const conn = findAll(json, 'search_results_connection')[0];
-  if (conn && typeof conn.search_results_connection.count === 'number') total = conn.search_results_connection.count;
+  let n = 0;
+  for (const a of findAll(json, 'ad_archive_id')) if (a.snapshot) { ads.set(a.ad_archive_id, a); n++; }
+  const conn = findAll(json, 'search_results_connection')[0]?.search_results_connection;
+  if (conn) {
+    if (typeof conn.count === 'number') total = conn.count;
+    if (conn.page_info) hasNextPage = conn.page_info.has_next_page;
+  }
+  return n;
 };
 
 const started = Date.now();
@@ -37,11 +45,19 @@ const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ locale: 'en-US' });
 page.on('response', async (res) => {
   if (!res.url().includes('/api/graphql')) return;
+  const name = new URLSearchParams(res.request().postData() ?? '').get('fb_api_req_friendly_name');
+  const entry = { name, http: res.status(), ads: 0, errors: null };
+  gqlLog.push(entry);
   try {
     const text = await res.text();
     graphqlResponses++;
-    for (const line of text.split('\n')) if (line.trim()) absorb(JSON.parse(line));
-  } catch { /* non-JSON response */ }
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue;
+      const json = JSON.parse(line);
+      entry.ads += absorb(json);
+      if (json.errors) entry.errors = json.errors.map((e) => e.message ?? e.summary ?? 'error').slice(0, 3);
+    }
+  } catch { entry.errors = entry.errors ?? ['non-JSON response']; }
 });
 
 let status = 'ok';
@@ -63,23 +79,41 @@ const captcha = /checkpoint|captcha/i.test(page.url()) || /security check|confir
 if (loginWall || captcha) status = loginWall ? 'login_wall' : 'captcha';
 else if (ads.size === 0) status = html.includes('__rd_verify') ? 'challenge_not_passed' : 'no_ads_found';
 
+const isPagination = (r) => r.url().includes('/api/graphql') &&
+  (r.request().postData() ?? '').includes('AdLibrarySearchPaginationQuery');
+let stopReason = status === 'ok' ? 'max_scrolls' : status;
 if (status === 'ok') {
-  for (let i = 0; i < maxScrolls && (total === null || ads.size < total); i++) {
+  for (let i = 0; i < maxScrolls; i++) {
+    if (total !== null && ads.size >= total) { stopReason = 'all_collected'; break; }
+    if (hasNextPage === false) { stopReason = 'no_next_page'; break; }
     const before = ads.size;
-    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-    await page.waitForTimeout(2000 + Math.random() * 1500);
-    if (ads.size === before) { await page.waitForTimeout(2500); if (ads.size === before) break; }
+    let got = false;
+    // Up to 3 attempts: nudge up then to the bottom so the infinite-scroll observer fires again.
+    for (let attempt = 1; attempt <= 3 && !got; attempt++) {
+      const wait = page.waitForResponse(isPagination, { timeout: 8000 * attempt }).then(() => true, () => false);
+      await page.evaluate(() => window.scrollBy(0, -800));
+      await page.waitForTimeout(300);
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      got = await wait;
+      if (got) await page.waitForTimeout(800); // let the response handler finish
+      rounds.push({ round: i + 1, attempt, gotResponse: got, ads: ads.size });
+    }
+    if (!got) { stopReason = 'no_response_after_retries'; break; }
+    if (ads.size === before && hasNextPage !== true) { stopReason = 'no_new_ads'; break; }
+    await page.waitForTimeout(1500 + Math.random() * 1500);
   }
 }
 await browser.close();
 
 const result = {
   status, url, firstHttpStatus: firstStatus, finalUrl: page.url(), pageTitle: title,
-  totalReported: total, collected: ads.size, graphqlResponses,
+  totalReported: total, collected: ads.size, graphqlResponses, stopReason, hasNextPage,
   seconds: Math.round((Date.now() - started) / 1000), collectedAt: new Date().toISOString(),
   ads: [...ads.values()],
 };
 await mkdir(dirname(out), { recursive: true });
 await writeFile(out, JSON.stringify(result));
 console.log(JSON.stringify({ ...result, ads: undefined }, null, 2));
+console.log('graphql:', JSON.stringify(gqlLog));
+console.log('rounds:', JSON.stringify(rounds));
 if (status !== 'ok') process.exitCode = 2;
