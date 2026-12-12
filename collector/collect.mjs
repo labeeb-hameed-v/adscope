@@ -43,8 +43,15 @@ const absorb = (json) => {
 const started = Date.now();
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ locale: 'en-US' });
-page.on('response', async (res) => {
+// Skip images, video and fonts: we only need the JSON, and media is most of the load time.
+await page.route('**/*', (route) =>
+  ['image', 'media', 'font'].includes(route.request().resourceType()) ? route.abort() : route.continue());
+const pending = new Set(); // response handlers still parsing
+page.on('response', (res) => {
   if (!res.url().includes('/api/graphql')) return;
+  const job = handle(res); pending.add(job); job.finally(() => pending.delete(job));
+});
+async function handle(res) {
   const name = new URLSearchParams(res.request().postData() ?? '').get('fb_api_req_friendly_name');
   const entry = { name, http: res.status(), ads: 0, errors: null };
   gqlLog.push(entry);
@@ -58,7 +65,7 @@ page.on('response', async (res) => {
       if (json.errors) entry.errors = json.errors.map((e) => e.message ?? e.summary ?? 'error').slice(0, 3);
     }
   } catch { entry.errors = entry.errors ?? ['non-JSON response']; }
-});
+}
 
 let status = 'ok';
 const firstResponse = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
@@ -90,17 +97,17 @@ if (status === 'ok') {
     let got = false;
     // Up to 3 attempts: nudge up then to the bottom so the infinite-scroll observer fires again.
     for (let attempt = 1; attempt <= 3 && !got; attempt++) {
-      const wait = page.waitForResponse(isPagination, { timeout: 8000 * attempt }).then(() => true, () => false);
+      const wait = page.waitForResponse(isPagination, { timeout: 5000 * attempt }).then(() => true, () => false);
       await page.evaluate(() => window.scrollBy(0, -800));
-      await page.waitForTimeout(300);
+      await page.waitForTimeout(100);
       await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
       got = await wait;
-      if (got) await page.waitForTimeout(800); // let the response handler finish
+      if (got) await Promise.all([...pending]); // wait for parsing, not a fixed timer
       rounds.push({ round: i + 1, attempt, gotResponse: got, ads: ads.size });
     }
     if (!got) { stopReason = 'no_response_after_retries'; break; }
     if (ads.size === before && hasNextPage !== true) { stopReason = 'no_new_ads'; break; }
-    await page.waitForTimeout(1500 + Math.random() * 1500);
+    await page.waitForTimeout(250 + Math.random() * 250); // short polite pause
   }
 }
 await browser.close();
