@@ -1,126 +1,134 @@
-// Meta Ad Library collector: plain headless Chromium, no stealth.
-// If Meta shows anything beyond its automatic JS check, we stop and report.
-// Usage: node collector/collect.mjs --page 311353912066626 [--max-scrolls 15] [--out data/x.json]
+// Adscope Meta collector CLI. Every search and every ad is stored in Postgres (DATABASE_URL).
+//
+//   node collector/collect.mjs --search "Cal AI"        # find the app, discover its pages, collect
+//   node collector/collect.mjs --app 6480417616          # same, by App Store id
+//   node collector/collect.mjs --page 311353912066626    # one Facebook page
+//   node collector/collect.mjs --refresh-all             # nightly: active-only refresh of every known page
+// Options: --search-id <id> (row created by the site), --max-requests <n>, --concurrency <n>, --full
 import { chromium } from 'playwright';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { libraryUrl, newContext, collect, storeIdFromAd } from './meta.mjs';
+import { connect, migrate, saveAds, markStopped, linkAppPages, recordRun } from './store.mjs';
 
-const args = Object.fromEntries(
-  process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]]] : acc), [])
-);
-const pageId = args.page;
-const query = args.query;
-const maxScrolls = Number(args['max-scrolls'] ?? 15);
-const out = args.out ?? `data/meta-${pageId ?? encodeURIComponent(query)}.json`;
-if (!pageId && !query) throw new Error('pass --page <id> or --query <text>');
+const argv = process.argv.slice(2);
+const flag = (name) => argv.includes(`--${name}`);
+const opt = (name, dflt) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : dflt; };
+const maxRequests = Number(opt('max-requests', 200));
+const concurrency = Number(opt('concurrency', 3));
+const forceFull = flag('full');
 
-const url = pageId
-  ? `https://www.facebook.com/ads/library/?active_status=all&ad_type=all&country=ALL&view_all_page_id=${pageId}&search_type=page&media_type=all`
-  : `https://www.facebook.com/ads/library/?active_status=all&ad_type=all&country=ALL&q=${encodeURIComponent(query)}&search_type=keyword_unordered&media_type=all`;
+const sql = connect();
+await migrate(sql);
 
-function findAll(o, key, acc = []) {
-  if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { if (k === key) acc.push(o); findAll(v, key, acc); }
-  return acc;
+async function lookupApp({ storeId, term }) {
+  const url = storeId
+    ? `https://itunes.apple.com/lookup?id=${storeId}`
+    : `https://itunes.apple.com/search?entity=software&limit=1&term=${encodeURIComponent(term)}`;
+  const res = await fetch(url);
+  const app = (await res.json()).results?.[0];
+  if (!app) return null;
+  const row = { store_id: String(app.trackId), name: app.trackName, developer: app.sellerName ?? app.artistName,
+    icon_url: app.artworkUrl512 ?? app.artworkUrl100, store_url: app.trackViewUrl, website: app.sellerUrl ?? null };
+  await sql`insert into apps ${sql(row)} on conflict (store_id) do update set name = excluded.name,
+    developer = excluded.developer, icon_url = excluded.icon_url, store_url = excluded.store_url,
+    website = excluded.website, updated_at = now()`;
+  return row;
 }
 
-const ads = new Map();
-let total = null;
-let graphqlResponses = 0;
-let hasNextPage = null;
-const gqlLog = []; // per GraphQL response: query name, http status, ads, errors
-const rounds = []; // per scroll round
-const absorb = (json) => {
-  let n = 0;
-  for (const a of findAll(json, 'ad_archive_id')) if (a.snapshot) { ads.set(a.ad_archive_id, a); n++; }
-  const conn = findAll(json, 'search_results_connection')[0]?.search_results_connection;
-  if (conn) {
-    if (typeof conn.count === 'number') total = conn.count;
-    if (conn.page_info) hasNextPage = conn.page_info.has_next_page;
-  }
-  return n;
-};
+/** Run tasks with a small pool of parallel tabs. */
+async function pool(items, n, fn) {
+  const out = []; let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (i < items.length) { const idx = i++; out[idx] = await fn(items[idx]); }
+  }));
+  return out;
+}
 
-const started = Date.now();
+async function collectPage(context, pageId, { searchId } = {}) {
+  // First visit to a page = full history; after that only active ads are re-checked.
+  const [pg] = await sql`select last_collected_at from fb_pages where page_id = ${pageId}`;
+  const mode = forceFull || !pg?.last_collected_at ? 'full' : 'refresh';
+  let newAds = 0;
+  const r = await collect(context, libraryUrl({ pageId, activeOnly: mode === 'refresh' }), {
+    maxRequests, onBatch: async (batch) => { newAds += await saveAds(sql, batch); },
+  });
+  let stopped = 0;
+  if (r.status === 'ok' && mode === 'refresh' && r.stopReason === 'all_collected') {
+    stopped = await markStopped(sql, pageId, r.ads.map((a) => String(a.ad_archive_id)));
+  }
+  // Only a finished full collection moves a page on to cheap refreshes; a capped one resumes as full next time.
+  if (r.status === 'ok' && (mode === 'refresh' || r.stopReason === 'all_collected')) {
+    await sql`update fb_pages set last_collected_at = now() where page_id = ${pageId}`;
+  }
+  await recordRun(sql, { ...r, pageId, mode, newAds, searchId, log: [...r.log, { stopped }] });
+  console.log(JSON.stringify({ pageId, mode, status: r.status, stopReason: r.stopReason, total: r.totalReported,
+    collected: r.collected, newAds, stopped, requests: r.requests, seconds: r.seconds }));
+  return r;
+}
+
+/** Keyword-search the app name and keep pages whose ads link to this App Store id. */
+async function discoverPages(context, app, searchId) {
+  const pageCounts = new Map();
+  for (const term of [...new Set([app.name, app.name.split(/[:\-–|]/)[0].trim()])]) {
+    const r = await collect(context, libraryUrl({ query: term }), { maxRequests: 8 });
+    for (const a of r.ads) {
+      if (storeIdFromAd(a) === app.store_id) pageCounts.set(String(a.page_id), (pageCounts.get(String(a.page_id)) ?? 0) + 1);
+    }
+    // Keyword results contain many other apps' ads too: store them all, every search is kept.
+    const newAds = await saveAds(sql, r.ads);
+    await recordRun(sql, { ...r, query: term, mode: 'discover', newAds, searchId });
+    if (pageCounts.size) break;
+  }
+  await linkAppPages(sql, app.store_id, pageCounts);
+  return [...pageCounts.keys()];
+}
+
+async function setSearch(searchId, status, storeId) {
+  if (!searchId) return;
+  await sql`update searches set status = ${status}, store_id = coalesce(${storeId ?? null}, store_id) where id = ${searchId}`;
+}
+
 const browser = await chromium.launch({ headless: true });
-const page = await browser.newPage({ locale: 'en-US' });
-// Skip images, video and fonts: we only need the JSON, and media is most of the load time.
-await page.route('**/*', (route) =>
-  ['image', 'media', 'font'].includes(route.request().resourceType()) ? route.abort() : route.continue());
-const pending = new Set(); // response handlers still parsing
-page.on('response', (res) => {
-  if (!res.url().includes('/api/graphql')) return;
-  const job = handle(res); pending.add(job); job.finally(() => pending.delete(job));
-});
-async function handle(res) {
-  const name = new URLSearchParams(res.request().postData() ?? '').get('fb_api_req_friendly_name');
-  const entry = { name, http: res.status(), ads: 0, errors: null };
-  gqlLog.push(entry);
-  try {
-    const text = await res.text();
-    graphqlResponses++;
-    for (const line of text.split('\n')) {
-      if (!line.trim()) continue;
-      const json = JSON.parse(line);
-      entry.ads += absorb(json);
-      if (json.errors) entry.errors = json.errors.map((e) => e.message ?? e.summary ?? 'error').slice(0, 3);
-    }
-  } catch { entry.errors = entry.errors ?? ['non-JSON response']; }
-}
-
-let status = 'ok';
-const firstResponse = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
-const firstStatus = firstResponse?.status();
-// Meta's automatic JS check reloads the page by itself; give it time.
+const searchIdArg = opt('search-id') ? Number(opt('search-id')) : null;
+let exitCode = 0;
 try {
-  await page.waitForFunction(() => document.documentElement.innerHTML.includes('ad_archive_id'), null, { timeout: 30000 });
-} catch { /* handled below */ }
-
-const html = await page.content();
-for (const m of html.matchAll(/<script type="application\/json"[^>]*>([\s\S]*?)<\/script>/g)) {
-  if (m[1].includes('ad_archive_id')) { try { absorb(JSON.parse(m[1])); } catch {} }
-}
-const title = await page.title();
-const visible = await page.evaluate(() => document.body?.innerText ?? '');
-const loginWall = page.url().includes('/login');
-const captcha = /checkpoint|captcha/i.test(page.url()) || /security check|confirm you.?re (a )?human|captcha/i.test(visible);
-if (loginWall || captcha) status = loginWall ? 'login_wall' : 'captcha';
-else if (ads.size === 0) status = html.includes('__rd_verify') ? 'challenge_not_passed' : 'no_ads_found';
-
-const isPagination = (r) => r.url().includes('/api/graphql') &&
-  (r.request().postData() ?? '').includes('AdLibrarySearchPaginationQuery');
-let stopReason = status === 'ok' ? 'max_scrolls' : status;
-if (status === 'ok') {
-  for (let i = 0; i < maxScrolls; i++) {
-    if (total !== null && ads.size >= total) { stopReason = 'all_collected'; break; }
-    if (hasNextPage === false) { stopReason = 'no_next_page'; break; }
-    const before = ads.size;
-    let got = false;
-    // Up to 3 attempts: nudge up then to the bottom so the infinite-scroll observer fires again.
-    for (let attempt = 1; attempt <= 3 && !got; attempt++) {
-      const wait = page.waitForResponse(isPagination, { timeout: 5000 * attempt }).then(() => true, () => false);
-      await page.evaluate(() => window.scrollBy(0, -800));
-      await page.waitForTimeout(100);
-      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-      got = await wait;
-      if (got) await Promise.all([...pending]); // wait for parsing, not a fixed timer
-      rounds.push({ round: i + 1, attempt, gotResponse: got, ads: ads.size });
+  if (flag('refresh-all')) {
+    const pages = await sql`select page_id from fb_pages p where exists (select 1 from app_pages ap where ap.page_id = p.page_id)
+      order by last_collected_at nulls first`;
+    await pool(pages.map((p) => p.page_id), concurrency, async (pageId) => {
+      const ctx = await newContext(browser); try { return await collectPage(ctx, pageId); } finally { await ctx.close(); }
+    });
+  } else if (opt('page')) {
+    const ctx = await newContext(browser);
+    const r = await collectPage(ctx, opt('page'), { searchId: searchIdArg });
+    if (r.status !== 'ok') exitCode = 2;
+  } else if (opt('app') || opt('search')) {
+    let searchId = searchIdArg;
+    if (!searchId) {
+      [{ id: searchId }] = await sql`insert into searches (query) values (${opt('app') ?? opt('search')}) returning id`;
     }
-    if (!got) { stopReason = 'no_response_after_retries'; break; }
-    if (ads.size === before && hasNextPage !== true) { stopReason = 'no_new_ads'; break; }
-    await page.waitForTimeout(250 + Math.random() * 250); // short polite pause
-  }
-}
-await browser.close();
+    await setSearch(searchId, 'collecting');
+    const app = await lookupApp({ storeId: opt('app'), term: opt('search') });
+    if (!app) { await setSearch(searchId, 'failed'); throw new Error('App not found on the App Store'); }
+    await setSearch(searchId, 'collecting', app.store_id);
+    console.log(`App: ${app.name} (${app.store_id})`);
 
-const result = {
-  status, url, firstHttpStatus: firstStatus, finalUrl: page.url(), pageTitle: title,
-  totalReported: total, collected: ads.size, graphqlResponses, stopReason, hasNextPage,
-  seconds: Math.round((Date.now() - started) / 1000), collectedAt: new Date().toISOString(),
-  ads: [...ads.values()],
-};
-await mkdir(dirname(out), { recursive: true });
-await writeFile(out, JSON.stringify(result));
-console.log(JSON.stringify({ ...result, ads: undefined }, null, 2));
-console.log('graphql:', JSON.stringify(gqlLog));
-console.log('rounds:', JSON.stringify(rounds));
-if (status !== 'ok') process.exitCode = 2;
+    const ctx = await newContext(browser);
+    const known = (await sql`select page_id from app_pages where store_id = ${app.store_id}`).map((r) => r.page_id);
+    const pages = known.length ? known : await discoverPages(ctx, app, searchId);
+    await ctx.close();
+    console.log(`Pages: ${pages.join(', ') || 'none found'}`);
+    const results = await pool(pages, concurrency, async (pageId) => {
+      const c = await newContext(browser); try { return await collectPage(c, pageId, { searchId }); } finally { await c.close(); }
+    });
+    const ok = results.every((r) => r.status === 'ok');
+    await setSearch(searchId, ok ? 'done' : 'failed');
+    if (!ok) exitCode = 2;
+  } else {
+    console.error('Pass --search <name>, --app <store id>, --page <page id> or --refresh-all');
+    exitCode = 1;
+  }
+} finally {
+  await browser.close();
+  await sql.end();
+}
+process.exitCode = exitCode;

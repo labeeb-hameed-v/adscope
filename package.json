@@ -12,5 +12,8 @@
   "type": "commonjs",
   "devDependencies": {
     "playwright": "^1.66.0"
+  },
+  "dependencies": {
+    "postgres": "^4.3.0"
   }
 }
