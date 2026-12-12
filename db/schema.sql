@@ -1,5 +1,5 @@
 -- Adscope schema (Postgres / Neon). Every search and every collected ad is kept.
--- Idempotent: safe to run on every deploy / Action run.
+-- Idempotent: safe to run on every deploy / worker boot / CLI run.
 
 create table if not exists apps (
   store_id      text primary key,            -- App Store numeric id, e.g. '6480417616'
@@ -12,6 +12,14 @@ create table if not exists apps (
   updated_at    timestamptz not null default now()
 );
 
+-- Store-facing facts from the iTunes lookup, shown in the app header.
+alter table apps add column if not exists rating numeric(3,2);           -- average user rating
+alter table apps add column if not exists rating_count integer;
+alter table apps add column if not exists price_label text;              -- 'Free' or e.g. '$4.99'
+alter table apps add column if not exists category text;                 -- primaryGenreName
+alter table apps add column if not exists released_at timestamptz;
+alter table apps add column if not exists updated_at_store timestamptz;  -- currentVersionReleaseDate
+
 create table if not exists fb_pages (
   page_id       text primary key,
   name          text,
@@ -20,6 +28,11 @@ create table if not exists fb_pages (
   last_collected_at timestamptz,
   created_at    timestamptz not null default now()
 );
+
+-- Meta's own counts for the page, as read from the Ad Library results header.
+alter table fb_pages add column if not exists meta_active_total integer;
+alter table fb_pages add column if not exists meta_all_total integer;
+alter table fb_pages add column if not exists meta_counts_at timestamptz;
 
 -- One app can advertise from several pages; one page can promote several apps.
 create table if not exists app_pages (
@@ -79,7 +92,7 @@ create table if not exists collection_runs (
   search_id     bigint references searches(id) on delete set null,
   page_id       text,
   query         text,
-  mode          text not null,               -- full | incremental | discover
+  mode          text not null,               -- full | refresh | active_total | discover
   status        text not null,               -- ok | captcha | login_wall | challenge_not_passed | no_ads_found | error
   stop_reason   text,
   total_reported integer,
@@ -89,6 +102,6 @@ create table if not exists collection_runs (
   seconds       integer,
   error         text,
   diagnostics   jsonb,
-  source        text not null default 'local', -- local | github_action
+  source        text not null default 'local', -- local | worker
   started_at    timestamptz not null default now()
 );

@@ -1,0 +1,15 @@
+# Render Blueprint for the always-on collector worker.
+# Uses the Docker route: Playwright's image already contains Chromium and its system libraries,
+# which Render's native Node runtime does not guarantee. See README ("Collector worker").
+services:
+  - type: web
+    name: adscope-worker
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false # paste the Neon connection string in the Render dashboard
+      - key: WORKER_SECRET
+        generateValue: true # copy this value into the site's WORKER_SECRET env var

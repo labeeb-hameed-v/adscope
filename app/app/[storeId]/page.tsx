@@ -7,9 +7,10 @@ import { Placements, WeeklyChart } from '@/components/Charts';
 import { AdsGrid, PAGE_SIZE, type FilterState } from '@/components/AdsGrid';
 import { CollectingPoller } from '@/components/CollectingPoller';
 import Link from 'next/link';
+import { workerConfigured } from '@/lib/worker';
 import { computeKpis, filterAndSortAds, placementShares, weeklyActiveByPlatform } from '@/lib/metrics';
 import {
-  collectIfNeeded, ensureApp, getAppAds, getAppPages, getApp, getLatestRun, getLatestSearch, getTotalReported,
+  collectIfNeeded, ensureApp, getAppAds, getAppPages, getApp, getLatestRun, getLatestSearch, getMetaCounts,
 } from '@/lib/queries';
 
 export const dynamic = 'force-dynamic';
@@ -27,6 +28,7 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
   }
 }
 
+const COLLECTING_WINDOW_MS = 30 * 60 * 1000;
 const BLOCKED = new Set(['captcha', 'login_wall', 'challenge_not_passed']);
 
 function failureMessage(run: { status: string; stopReason: string | null } | null): { title: string; text: string } | null {
@@ -50,14 +52,15 @@ export default async function AppPage({ params, searchParams }: { params: Params
   if (!app) notFound();
 
   const [ads, pages] = await Promise.all([getAppAds(storeId), getAppPages(storeId)]);
-  const configured = !!process.env.GITHUB_TOKEN;
+  const configured = workerConfigured();
   if (configured) await collectIfNeeded({ app, adsCount: ads.length, pages });
+  const now = new Date();
 
   const tab = sp.tab === 'organic' ? 'organic' : 'ads';
   const tabHref = (t: string) => (t === 'ads' ? `/app/${storeId}` : `/app/${storeId}?tab=${t}`);
   const header = (
     <>
-      <AppHeader app={app} page={pages[0] ?? null} />
+      <AppHeader app={app} page={pages[0] ?? null} now={now} />
       <nav className="tabs" aria-label="Ad source">
         <Link className="tab" href={tabHref('ads')} aria-current={tab === 'ads' ? 'page' : undefined}>Ads</Link>
         <Link className="tab" href={tabHref('organic')} aria-current={tab === 'organic' ? 'page' : undefined}>Organic</Link>
@@ -73,7 +76,7 @@ export default async function AppPage({ params, searchParams }: { params: Params
     if (failure && (finished || run?.status !== 'ok')) {
       body = <div className="card state"><h2>{failure.title}</h2><p>{failure.text}</p></div>;
     } else if (!configured) {
-      body = <div className="card state"><h2>Collection not configured</h2><p>This deployment has no GitHub token set, so ads cannot be collected for new apps yet.</p></div>;
+      body = <div className="card state"><h2>Collection not configured</h2><p>This deployment has no collector worker configured (WORKER_URL / WORKER_SECRET), so ads cannot be collected for new apps yet.</p></div>;
     } else if (finished) {
       body = <div className="card state"><h2>No ads found</h2><p>The collector finished but found no Meta ads for this app.</p></div>;
     } else {
@@ -94,8 +97,10 @@ export default async function AppPage({ params, searchParams }: { params: Params
     );
   }
 
-  const now = new Date();
-  const totalReported = await getTotalReported(storeId);
+  const [counts, search] = await Promise.all([getMetaCounts(storeId), getLatestSearch(storeId)]);
+  // While the worker is still collecting, keep refreshing so ads appear as each batch lands.
+  const collecting = configured && !!search && ['pending', 'collecting'].includes(search.status)
+    && now.getTime() - search.createdAt.getTime() < COLLECTING_WINDOW_MS;
   const filters: FilterState = {
     active: sp.active === '1',
     video: sp.video === '1',
@@ -113,7 +118,13 @@ export default async function AppPage({ params, searchParams }: { params: Params
           <Organic />
         ) : (
           <>
-            <Kpis kpis={computeKpis(ads, now, totalReported)} />
+            {collecting && (
+              <div className="collecting-note" role="status">
+                <div className="spinner" aria-hidden="true" /> Still collecting ads. New ones appear here as they arrive.
+                <CollectingPoller storeId={storeId} initialAds={ads.length} />
+              </div>
+            )}
+            <Kpis kpis={computeKpis(ads, now, counts)} />
             <div className="row">
               <WeeklyChart data={weeklyActiveByPlatform(ads, now)} />
               <Placements shares={placementShares(ads)} />

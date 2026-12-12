@@ -1,4 +1,5 @@
 import type { AppPage, AppRow } from '@/lib/queries';
+import { relativeTime, reviewsLabel } from '@/lib/format';
 
 const svg = { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true } as const;
 
@@ -16,7 +17,25 @@ export function TikTokIcon() {
   return <svg {...svg}><path d="M14 3v11.5a3.5 3.5 0 1 1-3.5-3.5" /><path d="M14 3c.4 2.6 2 4.2 5 4.5" /></svg>;
 }
 
-export function AppHeader({ app, page }: { app: AppRow; page: AppPage | null }) {
+/** Compact store facts (category, rating, price, last update); only what exists. */
+function storeFacts(app: AppRow, now: Date): React.ReactNode[] {
+  const facts: React.ReactNode[] = [];
+  if (app.category) facts.push(app.category);
+  if (app.rating != null) {
+    facts.push(
+      <>
+        <span className="star" aria-hidden="true">★</span> {app.rating.toFixed(1)}
+        {app.ratingCount != null && <span className="muted"> ({reviewsLabel(app.ratingCount)})</span>}
+      </>,
+    );
+  }
+  if (app.priceLabel) facts.push(app.priceLabel);
+  if (app.updatedAtStore) facts.push(`Updated ${relativeTime(app.updatedAtStore, now)}`);
+  return facts;
+}
+
+export function AppHeader({ app, page, now }: { app: AppRow; page: AppPage | null; now: Date }) {
+  const facts = storeFacts(app, now);
   const facebookUrl = page ? page.profileUri || `https://facebook.com/${page.pageId}` : null;
   const links: { label: string; href: string; icon: React.ReactNode }[] = [];
   if (facebookUrl) links.push({ label: 'Facebook', href: facebookUrl, icon: <FacebookIcon /> });
@@ -31,6 +50,11 @@ export function AppHeader({ app, page }: { app: AppRow; page: AppPage | null }) 
       )}
       <div className="app-meta">
         <h1>{app.name}</h1>
+        {facts.length > 0 && (
+          <div className="app-facts">
+            {facts.map((f, i) => <span key={i}>{f}</span>)}
+          </div>
+        )}
         <div className="app-sub">
           App Store id{app.storeId}
           {page ? ` · Meta page ${page.pageId}` : ''}

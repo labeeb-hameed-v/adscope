@@ -107,7 +107,28 @@ export async function recordRun(sql, run) {
     mode: run.mode, status: run.status, stop_reason: run.stopReason ?? null,
     total_reported: run.totalReported ?? null, collected: run.collected ?? null, new_ads: run.newAds ?? null,
     requests: run.requests ?? null, seconds: run.seconds ?? null, error: run.error ?? null,
-    diagnostics: sql.json(run.log ?? []), source: process.env.GITHUB_ACTIONS ? 'github_action' : 'local',
+    diagnostics: sql.json(run.log ?? []), source: process.env.WORKER_SECRET ? 'worker' : 'local',
   })} returning id`;
   return id;
+}
+
+/** Store Meta's own counts for a page. A null count leaves the stored value untouched. */
+export async function saveMetaCounts(sql, pageId, { activeTotal = null, allTotal = null }) {
+  if (activeTotal == null && allTotal == null) return;
+  await sql`update fb_pages set meta_active_total = coalesce(${activeTotal}, meta_active_total),
+    meta_all_total = coalesce(${allTotal}, meta_all_total), meta_counts_at = now() where page_id = ${pageId}`;
+}
+
+export async function upsertApp(sql, row) {
+  await sql`insert into apps ${sql(row)} on conflict (store_id) do update set name = excluded.name,
+    developer = excluded.developer, icon_url = excluded.icon_url, store_url = excluded.store_url,
+    website = excluded.website, rating = excluded.rating, rating_count = excluded.rating_count,
+    price_label = excluded.price_label, category = excluded.category, released_at = excluded.released_at,
+    updated_at_store = excluded.updated_at_store, updated_at = now()`;
+}
+
+export async function setSearch(sql, searchIds, status, storeId = null) {
+  const ids = [searchIds].flat().filter((id) => id != null);
+  if (!ids.length) return;
+  await sql`update searches set status = ${status}, store_id = coalesce(${storeId}, store_id) where id = any(${sql.array(ids, 20)})`;
 }

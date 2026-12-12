@@ -1,5 +1,6 @@
 import Link from 'next/link';
-import { daysRunning, isWinner, adPlatforms, type Ad } from '@/lib/metrics';
+import { daysRunning, isWinner, type Ad } from '@/lib/metrics';
+import { PlatformBadges } from './PlatformIcons';
 
 const dateFmt = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 
@@ -36,7 +37,6 @@ const metaUrl = (ad: Ad) => `https://www.facebook.com/ads/library/?id=${ad.adArc
 
 function AdCard({ ad, now }: { ad: Ad; now: Date }) {
   const days = daysRunning(ad, now);
-  const plats = adPlatforms(ad.platforms);
   const text = ad.body || ad.title || '';
   return (
     <article className="card ad">
@@ -48,11 +48,7 @@ function AdCard({ ad, now }: { ad: Ad; now: Date }) {
         <a className="thumb-link" href={metaUrl(ad)} target="_blank" rel="noopener noreferrer" aria-label="View ad on Meta Ad Library">
           {ad.videoUrl && <span className="play" aria-hidden="true"><PlayIcon /></span>}
         </a>
-        {plats.length > 0 && (
-          <div className="plat-chips">
-            {plats.map((p) => <span key={p.key} className="plat-chip" style={{ color: p.color }}>{p.label}</span>)}
-          </div>
-        )}
+        <PlatformBadges platforms={ad.platforms} />
         {isWinner(ad, now) && <span className="badge winner">Winner</span>}
       </div>
       <div className="ad-body">

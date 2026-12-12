@@ -7,6 +7,14 @@ export interface AppInfo {
   iconUrl: string | null;
   storeUrl: string | null;
   website: string | null;
+  rating: number | null;
+  ratingCount: number | null;
+  /** 'Free' or a formatted price such as '$4.99'. */
+  priceLabel: string | null;
+  category: string | null;
+  releasedAt: Date | null;
+  /** Release date of the current version. */
+  updatedAtStore: Date | null;
 }
 
 /** Returns an App Store numeric id from a bare id or an App Store / iTunes URL, else null. */
@@ -39,7 +47,33 @@ interface ItunesResult {
   artworkUrl100?: string;
   trackViewUrl?: string;
   sellerUrl?: string;
+  averageUserRating?: number;
+  averageUserRatingForCurrentVersion?: number;
+  userRatingCount?: number;
+  formattedPrice?: string;
+  price?: number;
+  currency?: string;
+  primaryGenreName?: string;
+  releaseDate?: string;
+  currentVersionReleaseDate?: string;
 }
+
+/** 'Free' or a formatted price, from an iTunes result. */
+export function priceLabelOf(r: Pick<ItunesResult, 'formattedPrice' | 'price' | 'currency'>): string | null {
+  if (r.formattedPrice) return r.formattedPrice;
+  if (typeof r.price !== 'number') return null;
+  if (r.price === 0) return 'Free';
+  try {
+    return new Intl.NumberFormat('en-US', { style: 'currency', currency: r.currency || 'USD' }).format(r.price);
+  } catch {
+    return String(r.price);
+  }
+}
+
+const toDate = (v: string | undefined): Date | null => {
+  const d = v ? new Date(v) : null;
+  return d && !Number.isNaN(d.getTime()) ? d : null;
+};
 
 export function toAppInfo(r: ItunesResult): AppInfo | null {
   if (!r.trackId || !r.trackName) return null;
@@ -50,6 +84,14 @@ export function toAppInfo(r: ItunesResult): AppInfo | null {
     iconUrl: r.artworkUrl512 ?? r.artworkUrl100 ?? null,
     storeUrl: r.trackViewUrl ?? null,
     website: r.sellerUrl ?? null,
+    rating: typeof (r.averageUserRating ?? r.averageUserRatingForCurrentVersion) === 'number'
+      ? Math.round((r.averageUserRating ?? r.averageUserRatingForCurrentVersion ?? 0) * 100) / 100
+      : null,
+    ratingCount: Number.isFinite(r.userRatingCount) ? (r.userRatingCount as number) : null,
+    priceLabel: priceLabelOf(r),
+    category: r.primaryGenreName ?? null,
+    releasedAt: toDate(r.releaseDate),
+    updatedAtStore: toDate(r.currentVersionReleaseDate),
   };
 }
 

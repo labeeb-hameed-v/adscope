@@ -7,6 +7,8 @@ export interface Ad {
   startDate: Date | null;
   endDate: Date | null;
   collationCount: number | null;
+  /** Meta's id shared by copies of the same creative; null when the ad has none. */
+  collationId?: string | null;
   platforms: string[] | null;
   displayFormat: string | null;
   body: string | null;
@@ -92,33 +94,76 @@ export function placementShares(ads: Ad[]): PlacementShare[] {
   });
 }
 
+/** Meta's own totals across an app's pages; null = unknown. */
+export interface MetaCounts {
+  activeTotal: number | null;
+  allTotal: number | null;
+}
+
+export interface PageCounts {
+  metaActiveTotal: number | null;
+  metaAllTotal: number | null;
+  /** Latest total reported by a collector run; only a fallback for metaAllTotal. */
+  reportedTotal: number | null;
+}
+
+const sumKnown = (values: (number | null)[]): number | null => {
+  const known = values.filter((v): v is number => v != null);
+  return known.length ? known.reduce((a, b) => a + b, 0) : null;
+};
+
+/** One source per tile: Meta's active total, and Meta's all-time total (falling back to the last reported total). */
+export function sumPageCounts(pages: PageCounts[]): MetaCounts {
+  return {
+    activeTotal: sumKnown(pages.map((p) => p.metaActiveTotal)),
+    allTotal: sumKnown(pages.map((p) => p.metaAllTotal ?? p.reportedTotal)),
+  };
+}
+
 export interface Kpis {
-  activeNow: number;
-  seenAllTime: number;
+  /** Meta's active total for the app's pages (null = unknown). */
+  activeNow: number | null;
+  /** Meta's all-time total (null = unknown). */
+  seenAllTime: number | null;
+  /** Distinct creatives among the stored active ads. */
+  activeCreatives: number;
+  /** Stored ads that are active. */
+  activeStored: number;
   newThisWeek: number;
   longestRunningDays: number | null;
   mostScaled: number | null;
 }
 
-export function computeKpis(ads: Ad[], now: Date, totalReported: number | null): Kpis {
+export function computeKpis(ads: Ad[], now: Date, counts: MetaCounts): Kpis {
   let longest: number | null = null;
   let mostScaled: number | null = null;
-  let activeNow = 0;
+  let activeStored = 0;
   let newThisWeek = 0;
+  const creatives = new Set<string>();
   for (const ad of ads) {
-    if (ad.isActive) activeNow++;
+    if (ad.isActive) {
+      activeStored++;
+      creatives.add(ad.collationId ?? ad.adArchiveId);
+    }
     if (ad.startDate && now.getTime() - ad.startDate.getTime() <= WEEK && ad.startDate <= now) newThisWeek++;
     const d = daysRunning(ad, now);
     if (d !== null && (longest === null || d > longest)) longest = d;
     if (ad.collationCount != null && (mostScaled === null || ad.collationCount > mostScaled)) mostScaled = ad.collationCount;
   }
   return {
-    activeNow,
-    seenAllTime: Math.max(ads.length, totalReported ?? 0),
+    activeNow: counts.activeTotal,
+    seenAllTime: counts.allTotal,
+    activeCreatives: creatives.size,
+    activeStored,
     newThisWeek,
     longestRunningDays: longest,
     mostScaled,
   };
+}
+
+/** Sub-label for "Active creatives": says so when we only hold part of Meta's active ads. */
+export function activeCreativesSub(activeStored: number, metaActive: number | null): string {
+  return metaActive != null && activeStored < metaActive ? `from ${activeStored} ads collected` : 'unique creatives';
 }
 
 export interface AdFilters {

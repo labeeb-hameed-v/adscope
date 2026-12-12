@@ -3,5 +3,5 @@ import path from 'node:path';
 
 export default defineConfig({
   resolve: { alias: { '@': path.resolve(import.meta.dirname) } },
-  test: { include: ['lib/**/*.test.ts'] },
+  test: { include: ['lib/**/*.test.ts', 'worker/**/*.test.mjs', 'collector/**/*.test.mjs'] },
 });

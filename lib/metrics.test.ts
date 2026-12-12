@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  computeKpis, daysRunning, filterAndSortAds, isWinner, placementShares, adPlatforms, weeklyActiveByPlatform, type Ad,
+  activeCreativesSub, computeKpis, daysRunning, filterAndSortAds, isWinner, placementShares, adPlatforms, sumPageCounts, weeklyActiveByPlatform, type Ad,
 } from './metrics';
 
 const NOW = new Date('2025-06-30T12:00:00Z');
@@ -90,25 +90,67 @@ describe('placementShares', () => {
   });
 });
 
+describe('sumPageCounts', () => {
+  it('sums Meta totals across pages', () => {
+    expect(sumPageCounts([
+      { metaActiveTotal: 10, metaAllTotal: 100, reportedTotal: 90 },
+      { metaActiveTotal: 5, metaAllTotal: 20, reportedTotal: null },
+    ])).toEqual({ activeTotal: 15, allTotal: 120 });
+  });
+  it('falls back to the last reported total for all-time, never for active', () => {
+    expect(sumPageCounts([{ metaActiveTotal: null, metaAllTotal: null, reportedTotal: 42 }]))
+      .toEqual({ activeTotal: null, allTotal: 42 });
+  });
+  it('ignores unknown pages when others are known, and is null when none are', () => {
+    expect(sumPageCounts([
+      { metaActiveTotal: 7, metaAllTotal: 7, reportedTotal: null },
+      { metaActiveTotal: null, metaAllTotal: null, reportedTotal: null },
+    ])).toEqual({ activeTotal: 7, allTotal: 7 });
+    expect(sumPageCounts([])).toEqual({ activeTotal: null, allTotal: null });
+  });
+  it('keeps a real zero', () => {
+    expect(sumPageCounts([{ metaActiveTotal: 0, metaAllTotal: 0, reportedTotal: 5 }])).toEqual({ activeTotal: 0, allTotal: 0 });
+  });
+});
+
 describe('computeKpis', () => {
   const ads = [
-    ad({ startDate: d('2025-06-28T00:00:00Z'), collationCount: 14 }),
-    ad({ startDate: d('2025-01-01T00:00:00Z'), collationCount: 3 }),
-    ad({ isActive: false, startDate: d('2025-02-01T00:00:00Z'), endDate: d('2025-03-01T00:00:00Z'), collationCount: 1 }),
+    ad({ startDate: d('2025-06-28T00:00:00Z'), collationCount: 14, collationId: 'c1' }),
+    ad({ startDate: d('2025-01-01T00:00:00Z'), collationCount: 3, collationId: 'c1' }),
+    ad({ startDate: d('2025-01-02T00:00:00Z'), collationCount: 2 }),
+    ad({ isActive: false, startDate: d('2025-02-01T00:00:00Z'), endDate: d('2025-03-01T00:00:00Z'), collationCount: 1, collationId: 'c9' }),
   ];
-  it('computes the tiles', () => {
-    expect(computeKpis(ads, NOW, null)).toEqual({
-      activeNow: 2, seenAllTime: 3, newThisWeek: 1, longestRunningDays: 180, mostScaled: 14,
+  const counts = { activeTotal: 120, allTotal: 1447 };
+  it('takes Meta counts for the count tiles and stored ads for the rest', () => {
+    expect(computeKpis(ads, NOW, counts)).toEqual({
+      activeNow: 120, seenAllTime: 1447, activeCreatives: 2, activeStored: 3,
+      newThisWeek: 1, longestRunningDays: 180, mostScaled: 14,
     });
   });
-  it('uses the larger of stored vs reported total', () => {
-    expect(computeKpis(ads, NOW, 1447).seenAllTime).toBe(1447);
-    expect(computeKpis(ads, NOW, 2).seenAllTime).toBe(3);
+  it('counts creatives by collation id, falling back to the ad id; ignores stopped ads', () => {
+    expect(computeKpis(ads, NOW, counts).activeCreatives).toBe(2);
+  });
+  it('keeps unknown Meta counts as null', () => {
+    const k = computeKpis(ads, NOW, { activeTotal: null, allTotal: null });
+    expect(k.activeNow).toBeNull();
+    expect(k.seenAllTime).toBeNull();
   });
   it('handles no ads', () => {
-    expect(computeKpis([], NOW, null)).toEqual({
-      activeNow: 0, seenAllTime: 0, newThisWeek: 0, longestRunningDays: null, mostScaled: null,
+    expect(computeKpis([], NOW, { activeTotal: null, allTotal: null })).toEqual({
+      activeNow: null, seenAllTime: null, activeCreatives: 0, activeStored: 0,
+      newThisWeek: 0, longestRunningDays: null, mostScaled: null,
     });
+  });
+});
+
+describe('activeCreativesSub', () => {
+  it('says how many ads were collected when we hold fewer than Meta reports', () => {
+    expect(activeCreativesSub(10, 120)).toBe('from 10 ads collected');
+  });
+  it('says unique creatives when we have them all or Meta count is unknown', () => {
+    expect(activeCreativesSub(120, 120)).toBe('unique creatives');
+    expect(activeCreativesSub(130, 120)).toBe('unique creatives');
+    expect(activeCreativesSub(10, null)).toBe('unique creatives');
   });
 });
 

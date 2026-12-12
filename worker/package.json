@@ -1,0 +1,11 @@
+{
+  "name": "adscope-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Runtime dependencies of the collector worker only (used by the Dockerfile for a lean image).",
+  "dependencies": {
+    "playwright": "1.66.0",
+    "postgres": "^4.3.0"
+  }
+}

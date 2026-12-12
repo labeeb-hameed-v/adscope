@@ -33,9 +33,12 @@ export async function newContext(browser) {
 
 /**
  * Collect ads for one Ad Library URL.
- * @param {{ maxRequests?: number, onBatch?: (ads: any[]) => Promise<void>|void }} opts
+ * @param {{ maxRequests?: number, firstPageOnly?: boolean, shouldStop?: () => boolean,
+ *   onBatch?: (ads: any[]) => Promise<void>|void }} opts
+ *   firstPageOnly: read the first page (and Meta's reported total) without paginating.
+ *   shouldStop: checked between pagination requests (graceful shutdown).
  */
-export async function collect(context, url, { maxRequests = 200, onBatch } = {}) {
+export async function collect(context, url, { maxRequests = 200, firstPageOnly = false, shouldStop, onBatch } = {}) {
   const started = Date.now();
   const page = await context.newPage();
   const seen = new Map();
@@ -81,7 +84,9 @@ export async function collect(context, url, { maxRequests = 200, onBatch } = {})
       if (seen.size === 0 && status === 'ok') stopReason = 'empty';
     }
 
-    if (status === 'ok' && pageInfo?.has_next_page) {
+    if (status === 'ok' && firstPageOnly && !stopReason) stopReason = 'first_page';
+
+    if (status === 'ok' && !firstPageOnly && pageInfo?.has_next_page) {
       // Learn the page's own pagination request by scrolling once (retry: the first scroll often doesn't fire).
       const isPag = (r) => (r.postData() ?? '').includes('AdLibrarySearchPaginationQuery');
       let template = null;
@@ -109,6 +114,7 @@ export async function collect(context, url, { maxRequests = 200, onBatch } = {})
           } catch { /* fall through to replay from the embedded cursor */ }
         }
         while (pageInfo?.has_next_page && requests < maxRequests) {
+          if (shouldStop?.()) { stopReason = 'shutdown'; break; }
           const r = await page.evaluate(async ({ body, cursor, headers }) => {
             const params = new URLSearchParams(body);
             const v = JSON.parse(params.get('variables'));
@@ -150,6 +156,7 @@ export async function collect(context, url, { maxRequests = 200, onBatch } = {})
       let rateLimited = false;
       while (pageInfo?.has_next_page && requests < maxRequests) {
         if (rateLimited) { stopReason = 'rate_limited'; break; }
+        if (shouldStop?.()) { stopReason = 'shutdown'; break; }
         let got = false;
         for (let attempt = 1; attempt <= 3 && !got; attempt++) {
           const wait = page.waitForResponse(isPagRes, { timeout: 5000 * attempt }).then(() => true, () => false);
