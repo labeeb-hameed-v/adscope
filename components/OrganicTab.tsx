@@ -1,5 +1,6 @@
 import styles from './OrganicTab.module.css';
 import { OrganicFetcher } from './OrganicFetcher';
+import { proxiedImage } from '@/lib/organic/img';
 import { monidConfigured } from '@/lib/organic/monid';
 import { getOrganic } from '@/lib/organic/store';
 import { formatCount, formatPercent, formatPerWeek } from '@/lib/organic/format';
@@ -29,7 +30,7 @@ const profileUrl = (platform: Platform, handle: string) =>
 function Avatar({ src, name }: { src: string | null; name: string }) {
   return src ? (
     // eslint-disable-next-line @next/next/no-img-element
-    <img className={styles.avatar} src={src} alt="" referrerPolicy="no-referrer" loading="lazy" />
+    <img className={styles.avatar} src={proxiedImage(src) ?? undefined} alt="" referrerPolicy="no-referrer" loading="lazy" />
   ) : (
     <span className={`${styles.avatar} ${styles.avatarFallback}`} aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>
   );
@@ -63,7 +64,7 @@ function VideoCard({ p }: { p: StoredPost }) {
       <div className={styles.thumb}>
         {p.thumbnailUrl && (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={p.thumbnailUrl} alt="" loading="lazy" referrerPolicy="no-referrer" />
+          <img src={proxiedImage(p.thumbnailUrl) ?? undefined} alt="" loading="lazy" referrerPolicy="no-referrer" />
         )}
         <span className={styles.thumbPlat}><PlatformIcon platform={p.platform} /></span>
       </div>
